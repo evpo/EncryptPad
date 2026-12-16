@@ -25,14 +25,16 @@
 #include <QQueue>
 #include <QFile>
 #include <QFileInfo>
+#include <QtGlobal>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
 #include <QtEnvironmentVariables>
+#endif
 #include <string>
 #include <exception>
 #include "mainwindow.h"
 #include "application.h"
 #include "qdiriterator.h"
 #include "qfontdatabase.h"
-#include "qtenvironmentvariables.h"
 #include "repository.h"
 #include "diagnostic_log.h"
 #include "plog/Log.h"

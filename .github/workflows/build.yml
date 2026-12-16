@@ -1,0 +1,245 @@
+name: Build and release
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  metadata:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      package_version: ${{ steps.version.outputs.package_version }}
+      commit: ${{ steps.version.outputs.commit }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Determine package version
+        id: version
+        shell: bash
+        run: |
+          version=$(awk -F '"' '/^#define VER_FILEVERSION_STR / { print $2 }' src/back_end_src/version.h)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid application version in src/back_end_src/version.h"
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+              echo "::error::The release tag must match the application version (v$version)"
+              exit 1
+            fi
+            package_version="$version"
+          else
+            package_version="$version~ci.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+          fi
+          {
+            echo "version=$version"
+            echo "package_version=$package_version"
+            echo "commit=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.platform }}
+    needs: metadata
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-24.04-amd64
+            runner: ubuntu-24.04
+            extension: deb
+          - platform: windows-x64
+            runner: windows-2022
+            extension: exe
+          - platform: macos-arm64
+            runner: macos-15
+            extension: dmg
+          - platform: macos-x64
+            runner: macos-15-intel
+            extension: dmg
+    env:
+      VERSION: ${{ needs.metadata.outputs.version }}
+      PACKAGE_VERSION: ${{ needs.metadata.outputs.package_version }}
+      PACKAGE: EncryptPad-${{ needs.metadata.outputs.package_version }}-${{ matrix.platform }}.${{ matrix.extension }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Preserve source line endings on Windows
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.metadata.outputs.commit }}
+          persist-credentials: false
+
+      - name: Install Ubuntu build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential dpkg-dev gnupg2 qt6-base-dev qt6-svg-dev
+      - name: Install Qt for macOS
+        if: runner.os == 'macOS'
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: '6.8.3'
+          arch: clang_64
+          aqtversion: '==3.3.0'
+      - name: Install Windows build dependencies
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@66cd2cce69caa17b53920067426061ca1de3a884 # v2.32.0
+        with:
+          msystem: UCRT64
+          update: true
+          cache: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-make
+            mingw-w64-ucrt-x86_64-nsis
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-qt6-svg
+
+      - name: Build and test on Linux and macOS
+        if: runner.os != 'Windows'
+        run: |
+          python3 configure.py --test --build-botan --build-zlib --build-bzip2
+          make -j 3 cli qt_ui test
+          (cd src/test && ../../bin/release/encryptpad_test)
+      - name: Run OpenPGP interoperability tests
+        if: runner.os == 'Linux'
+        run: |
+          export GNUPGHOME
+          GNUPGHOME=$(mktemp -d)
+          printf 'pinentry-mode loopback\n' > "$GNUPGHOME/gpg.conf"
+          ./scripts/tool.sh --run-func-tests
+      - name: Build and test on Windows
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          python configure.py --os mingw --cpu x86_64 --link-method hardlink \
+            --test --build-botan --build-zlib --build-bzip2
+          mingw32-make -j 3
+          (cd src/test && ../../bin/release/encryptpad_test.exe)
+
+      - name: Package Ubuntu installer
+        if: runner.os == 'Linux'
+        run: bash linux_deployment/package-deb.sh "$PACKAGE_VERSION" "dist/$PACKAGE"
+      - name: Package macOS disk image
+        if: runner.os == 'macOS'
+        run: |
+          stage="$RUNNER_TEMP/encryptpad-dmg"
+          mkdir -p "$stage" dist
+          ditto bin/release/EncryptPad.app "$stage/EncryptPad.app"
+          macdeployqt "$stage/EncryptPad.app" -always-overwrite
+          cp images/crypt.icns "$stage/EncryptPad.app/Contents/Resources/"
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string crypt.icns' \
+            "$stage/EncryptPad.app/Contents/Info.plist"
+          codesign --force --deep --sign - "$stage/EncryptPad.app"
+          codesign --verify --deep --strict "$stage/EncryptPad.app"
+          cp bin/release/encryptcli license.txt license_3rd_party.txt "$stage/"
+          "$stage/encryptcli" --version
+          ln -s /Applications "$stage/Applications"
+          hdiutil create -volname EncryptPad -srcfolder "$stage" -format UDZO "dist/$PACKAGE"
+          hdiutil verify "dist/$PACKAGE"
+      - name: Package Windows installer
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          mkdir -p stage/windows dist
+          cp bin/release/{encryptpad,encryptcli}.exe license.txt license_3rd_party.txt stage/windows/
+          windeployqt6 --release --no-translations stage/windows/encryptpad.exe
+          python windows_deployment/bundle-runtime.py stage/windows "$(cygpath -m "$MINGW_PREFIX/bin")"
+          makensis -NOCD "-DVERSION=$VERSION" "-DOUTPUT=dist/$PACKAGE" windows_deployment/installer.nsi
+      - name: Test Windows installer and bundled binaries
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Start-Process -FilePath (Resolve-Path "dist/$env:PACKAGE") -ArgumentList /S -Wait -PassThru
+          if ($installer.ExitCode -ne 0) { throw "Installer failed ($($installer.ExitCode))" }
+          $installDir = Join-Path $env:LOCALAPPDATA 'Programs/EncryptPad'
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          & "$installDir/app/encryptcli.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "Installed CLI failed ($LASTEXITCODE)" }
+          $gui = Start-Process -FilePath "$installDir/app/encryptpad.exe" -PassThru
+          if ($gui.WaitForExit(5000)) { throw "Installed GUI exited ($($gui.ExitCode))" }
+          Stop-Process -InputObject $gui
+          $uninstaller = Start-Process -FilePath "$installDir/Uninstall.exe" -ArgumentList /S -Wait -PassThru
+          if ($uninstaller.ExitCode -ne 0 -or (Test-Path "$installDir/app/encryptpad.exe")) {
+            throw 'Uninstall failed'
+          }
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: EncryptPad-${{ matrix.platform }}
+          path: dist/${{ env.PACKAGE }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  release:
+    name: Publish tagged installers
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [metadata, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    concurrency:
+      group: release-${{ github.ref }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      EXPECTED_COMMIT: ${{ needs.metadata.outputs.commit }}
+      VERSION: ${{ needs.metadata.outputs.version }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          pattern: EncryptPad-*
+          path: dist
+          merge-multiple: true
+      - name: Check installer set and write checksums
+        working-directory: dist
+        run: |
+          sha256sum \
+            "EncryptPad-$VERSION-ubuntu-24.04-amd64.deb" \
+            "EncryptPad-$VERSION-windows-x64.exe" \
+            "EncryptPad-$VERSION-macos-arm64.dmg" \
+            "EncryptPad-$VERSION-macos-x64.dmg" > SHA256SUMS.txt
+      - name: Attest installer provenance
+        if: github.event.repository.private == false
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
+        with:
+          subject-path: dist/EncryptPad-*
+      - name: Publish GitHub release
+        shell: bash
+        run: |
+          if [[ "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" != "$EXPECTED_COMMIT" ]]; then
+            echo "::error::The release tag no longer points at the built commit"
+            exit 1
+          fi
+          if status=$(gh release view "$TAG" --json isDraft --jq .isDraft); then
+            if [[ "$status" == false ]]; then
+              echo "Release $TAG is already published."
+              exit 0
+            fi
+          else
+            gh release create "$TAG" --verify-tag --draft --title "EncryptPad $TAG" --generate-notes
+          fi
+          gh release upload "$TAG" --clobber dist/EncryptPad-* dist/SHA256SUMS.txt
+          gh release edit "$TAG" --draft=false
