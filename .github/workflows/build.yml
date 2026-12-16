@@ -123,20 +123,28 @@ jobs:
           fi
           if [[ "$MACOS_ARCH" == arm64 ]]; then
             qmake_wrapper="$RUNNER_TEMP/encryptpad-qmake-arm64"
+            clang_wrapper="$RUNNER_TEMP/encryptpad-clang++-arm64"
             cat > "$qmake_wrapper" <<'EOF'
           #!/usr/bin/env bash
           exec qmake "$@" QMAKE_APPLE_DEVICE_ARCHS=arm64
           EOF
-            chmod +x "$qmake_wrapper"
-            configure_args+=(--cpu arm64 --qmake-bin "$qmake_wrapper"
-              --cxxflags '-O3 -arch arm64' --ldflags '-arch arm64')
+            cat > "$clang_wrapper" <<'EOF'
+          #!/usr/bin/env bash
+          exec clang++ -arch arm64 "$@"
+          EOF
+            chmod +x "$qmake_wrapper" "$clang_wrapper"
+            configure_args+=(--cpu arm64 --qmake-bin "$qmake_wrapper" --cc-bin "$clang_wrapper")
             export CFLAGS='-O2 -arch arm64'
             make -C deps/bzip2 libbz2.a CC=clang CFLAGS="$CFLAGS"
             targets=(cli qt_ui)
           else
             configure_args+=(--test)
           fi
-          python3 configure.py "${configure_args[@]}"
+          if ! python3 configure.py "${configure_args[@]}" 2>&1 | tee "$RUNNER_TEMP/encryptpad-configure.log"; then
+            grep -Ei 'error:|error +:|Traceback' "$RUNNER_TEMP/encryptpad-configure.log" |
+              tail -10 | sed 's/^/::error::/' || true
+            exit 1
+          fi
           if ! make -j 3 "${targets[@]}" 2>&1 | tee "$RUNNER_TEMP/encryptpad-build.log"; then
             grep -E 'error:|Error [0-9]|Undefined symbols|symbol\(s\) not found|No rule to make' \
               "$RUNNER_TEMP/encryptpad-build.log" | tail -20 | sed 's/^/::error::/' || true
@@ -226,7 +234,7 @@ jobs:
             throw 'Uninstall failed'
           }
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: EncryptPad-${{ matrix.platform }}
           path: dist/${{ env.PACKAGE }}
@@ -253,7 +261,7 @@ jobs:
       VERSION: ${{ needs.metadata.outputs.version }}
       TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: EncryptPad-*
           path: dist

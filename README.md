@@ -567,7 +567,7 @@ EncryptPad uses the following frameworks and libraries:
 
 ### OpenPGP signing and certification authority
 
-All EncryptPad related downloads are signed with the following OpenPGP key.
+Upstream packages from evpo.net are signed with the following OpenPGP key. For packages built by this repository's GitHub Actions workflow, see [GitHub-built installers](#github-built-installers).
 
 `EncryptPad (Releases) 2048R/A2813E85` 
 

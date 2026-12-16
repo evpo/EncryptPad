@@ -1696,6 +1696,8 @@ def configure_botan(options):
         result = botan_proc.wait()
     except OSError as e:
         raise UserError('Error while executing commands: %s' % e)
+    if result != 0:
+        raise UserError('Botan configuration failed with exit code %s' % result)
 
 def get_zlib_dir():
     return os.path.join(get_project_dir(), 'deps', 'zlib')
