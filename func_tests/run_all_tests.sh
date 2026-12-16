@@ -53,7 +53,7 @@ mkdir -p $TMP_DIR
 
 if [[ $UNAME != *MINGW* ]]
 then
-    dd if=/dev/urandom of=$PLAIN_TEXT_FILE bs=1048576 count=15
+    dd if=/dev/urandom of=$PLAIN_TEXT_FILE bs=1048576 count="${ENCRYPTPAD_TEST_RANDOM_MIB:-15}"
 fi
 
 # crlf end of line

@@ -30,6 +30,7 @@ EncryptPad is an application for viewing and editing symmetrically encrypted tex
     - [Portable executable](#portable-exe)
     - [Arch Linux](#install-on-arch)
     - [Ubuntu or Linux Mint](#install-on-ubuntu)
+* [GitHub-built installers](#github-built-installers)
 * [Compile EncryptPad on Windows](#compile-on-windows)
   - [Prerequisites](#prerequisites)
   - [Steps](#steps)
@@ -312,6 +313,28 @@ For Ubuntu versions before Impish use Alin Andrei's PPA below:
     sudo apt update
     sudo apt install encryptpad encryptcli
 
+## GitHub-built installers
+
+Download a versioned installer and its `SHA256SUMS.txt` from the repository's **Releases** tab. For a development build, open **Actions → Build and release**, select a successful run on the default branch, and download the artifact for your platform. GitHub requires a sign-in for Actions artifact downloads and keeps them for 30 days.
+
+| Platform | Package |
+| --- | --- |
+| Windows x64 | Run the `.exe` installer. It installs per user and adds a Start menu shortcut. |
+| macOS Apple silicon or Intel | Open the matching `.dmg` and drag EncryptPad to Applications. The disk image also includes `encryptcli`. |
+| Ubuntu 24.04 x64 | Run `sudo apt install ./EncryptPad-…-ubuntu-24.04-amd64.deb` with the downloaded filename. |
+
+For versioned releases, compare the installer's SHA-256 digest with `SHA256SUMS.txt` (`sha256sum` on Linux, `shasum -a 256` on macOS, or `Get-FileHash -Algorithm SHA256` in PowerShell). To verify GitHub build provenance for a public repository, use the [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) with the repository you downloaded from:
+
+```sh
+gh attestation verify ./INSTALLER --repo OWNER/REPO --signer-workflow OWNER/REPO/.github/workflows/build.yml --deny-self-hosted-runners
+```
+
+GitHub-built Windows installers lack Authenticode signatures. The macOS application has an ad hoc signature and lacks Apple notarization. Windows and macOS may display security prompts.
+
+The Apple silicon package is cross-built on an Intel runner. CI verifies the arm64 binaries and disk image. The macOS unit tests run on Intel.
+
+Maintainers can run the workflow manually to test packaging. To publish, update `VER_FILEVERSION` and `VER_FILEVERSION_STR` in `src/back_end_src/version.h`, merge the release commit, and push a matching `vMAJOR.MINOR.PATCH.BUILD` tag. The workflow publishes a GitHub Release after all platform jobs pass. It uses GitHub's built-in token.
+
 <div id="compile-on-windows"></div>
 
 ## Compile EncryptPad on Windows
@@ -544,7 +567,7 @@ EncryptPad uses the following frameworks and libraries:
 
 ### OpenPGP signing and certification authority
 
-All EncryptPad related downloads are signed with the following OpenPGP key.
+Upstream packages from evpo.net are signed with the following OpenPGP key. For packages built by this repository's GitHub Actions workflow, see [GitHub-built installers](#github-built-installers).
 
 `EncryptPad (Releases) 2048R/A2813E85` 
 
