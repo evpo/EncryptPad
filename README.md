@@ -331,6 +331,8 @@ gh attestation verify ./INSTALLER --repo OWNER/REPO --signer-workflow OWNER/REPO
 
 GitHub-built Windows installers lack Authenticode signatures. The macOS application has an ad hoc signature and lacks Apple notarization. Windows and macOS may display security prompts.
 
+The Apple silicon package is cross-built on an Intel runner. CI verifies the arm64 binaries and disk image. The macOS unit tests run on Intel.
+
 Maintainers can run the workflow manually to test packaging. To publish, update `VER_FILEVERSION` and `VER_FILEVERSION_STR` in `src/back_end_src/version.h`, merge the release commit, and push a matching `vMAJOR.MINOR.PATCH.BUILD` tag. The workflow publishes a GitHub Release after all platform jobs pass. It uses GitHub's built-in token.
 
 <div id="compile-on-windows"></div>

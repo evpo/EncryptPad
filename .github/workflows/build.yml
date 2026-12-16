@@ -61,15 +61,18 @@ jobs:
             runner: windows-2022
             extension: exe
           - platform: macos-arm64
-            runner: macos-26
+            runner: macos-15-intel
             extension: dmg
+            macos_arch: arm64
           - platform: macos-x64
             runner: macos-15-intel
             extension: dmg
+            macos_arch: x86_64
     env:
       VERSION: ${{ needs.metadata.outputs.version }}
       PACKAGE_VERSION: ${{ needs.metadata.outputs.package_version }}
       PACKAGE: EncryptPad-${{ needs.metadata.outputs.package_version }}-${{ matrix.platform }}.${{ matrix.extension }}
+      MACOS_ARCH: ${{ matrix.macos_arch }}
     defaults:
       run:
         shell: bash
@@ -110,16 +113,38 @@ jobs:
             mingw-w64-ucrt-x86_64-qt6-base
             mingw-w64-ucrt-x86_64-qt6-svg
 
-      - name: Build and test on Linux and macOS
+      - name: Build on Linux and macOS
         if: runner.os != 'Windows'
         run: |
-          python3 configure.py --test --build-botan --build-zlib --build-bzip2
-          if ! make -j 3 cli qt_ui test 2>&1 | tee "$RUNNER_TEMP/encryptpad-build.log"; then
+          configure_args=(--build-botan --build-zlib --build-bzip2)
+          targets=(cli qt_ui test)
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            export MACOSX_DEPLOYMENT_TARGET=12.0
+          fi
+          if [[ "$MACOS_ARCH" == arm64 ]]; then
+            qmake_wrapper="$RUNNER_TEMP/encryptpad-qmake-arm64"
+            cat > "$qmake_wrapper" <<'EOF'
+          #!/usr/bin/env bash
+          exec qmake "$@" QMAKE_APPLE_DEVICE_ARCHS=arm64
+          EOF
+            chmod +x "$qmake_wrapper"
+            configure_args+=(--cpu arm64 --qmake-bin "$qmake_wrapper"
+              --cxxflags '-O3 -arch arm64' --ldflags '-arch arm64')
+            export CFLAGS='-O2 -arch arm64'
+            make -C deps/bzip2 libbz2.a CC=clang CFLAGS="$CFLAGS"
+            targets=(cli qt_ui)
+          else
+            configure_args+=(--test)
+          fi
+          python3 configure.py "${configure_args[@]}"
+          if ! make -j 3 "${targets[@]}" 2>&1 | tee "$RUNNER_TEMP/encryptpad-build.log"; then
             grep -E 'error:|Error [0-9]|Undefined symbols|symbol\(s\) not found|No rule to make' \
               "$RUNNER_TEMP/encryptpad-build.log" | tail -20 | sed 's/^/::error::/' || true
             exit 1
           fi
-          (cd src/test && ../../bin/release/encryptpad_test)
+          if [[ "$MACOS_ARCH" != arm64 ]]; then
+            (cd src/test && ../../bin/release/encryptpad_test)
+          fi
       - name: Run OpenPGP interoperability tests
         if: runner.os == 'Linux'
         env:
@@ -160,8 +185,12 @@ jobs:
           codesign --force --deep --sign - "$stage/EncryptPad.app"
           codesign --verify --deep --strict "$stage/EncryptPad.app"
           cp bin/release/encryptcli license.txt license_3rd_party.txt "$stage/"
-          "$stage/encryptcli" --generate-key --plain-text-key "$RUNNER_TEMP/encryptpad-smoke.key"
-          test -s "$RUNNER_TEMP/encryptpad-smoke.key"
+          lipo -verify_arch "$MACOS_ARCH" "$stage/EncryptPad.app/Contents/MacOS/EncryptPad"
+          lipo -verify_arch "$MACOS_ARCH" "$stage/encryptcli"
+          if [[ "$MACOS_ARCH" == "$(uname -m)" ]]; then
+            "$stage/encryptcli" --generate-key --plain-text-key "$RUNNER_TEMP/encryptpad-smoke.key"
+            test -s "$RUNNER_TEMP/encryptpad-smoke.key"
+          fi
           ln -s /Applications "$stage/Applications"
           hdiutil create -volname EncryptPad -srcfolder "$stage" -format UDZO "dist/$PACKAGE"
           hdiutil verify "dist/$PACKAGE"
