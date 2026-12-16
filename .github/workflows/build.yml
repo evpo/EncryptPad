@@ -182,6 +182,7 @@ jobs:
       - name: Package macOS disk image
         if: runner.os == 'macOS'
         run: |
+          trap 'echo "::error::macOS packaging failed at: $BASH_COMMAND"' ERR
           stage="$RUNNER_TEMP/encryptpad-dmg"
           mkdir -p "$stage" dist
           ditto bin/release/EncryptPad.app "$stage/EncryptPad.app"
@@ -193,8 +194,8 @@ jobs:
           codesign --force --deep --sign - "$stage/EncryptPad.app"
           codesign --verify --deep --strict "$stage/EncryptPad.app"
           cp bin/release/encryptcli license.txt license_3rd_party.txt "$stage/"
-          lipo -verify_arch "$MACOS_ARCH" "$stage/EncryptPad.app/Contents/MacOS/EncryptPad"
-          lipo -verify_arch "$MACOS_ARCH" "$stage/encryptcli"
+          lipo "$stage/EncryptPad.app/Contents/MacOS/EncryptPad" -verify_arch "$MACOS_ARCH"
+          lipo "$stage/encryptcli" -verify_arch "$MACOS_ARCH"
           if [[ "$MACOS_ARCH" == "$(uname -m)" ]]; then
             "$stage/encryptcli" --generate-key --plain-text-key "$RUNNER_TEMP/encryptpad-smoke.key"
             test -s "$RUNNER_TEMP/encryptpad-smoke.key"
