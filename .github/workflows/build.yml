@@ -114,7 +114,11 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           python3 configure.py --test --build-botan --build-zlib --build-bzip2
-          make -j 3 cli qt_ui test
+          if ! make -j 3 cli qt_ui test 2>&1 | tee "$RUNNER_TEMP/encryptpad-build.log"; then
+            grep -E 'error:|Error [0-9]|Undefined symbols|symbol\(s\) not found|No rule to make' \
+              "$RUNNER_TEMP/encryptpad-build.log" | tail -20 | sed 's/^/::error::/' || true
+            exit 1
+          fi
           (cd src/test && ../../bin/release/encryptpad_test)
       - name: Run OpenPGP interoperability tests
         if: runner.os == 'Linux'
@@ -122,7 +126,11 @@ jobs:
           export GNUPGHOME
           GNUPGHOME=$(mktemp -d)
           printf 'pinentry-mode loopback\n' > "$GNUPGHOME/gpg.conf"
-          ./scripts/tool.sh --run-func-tests
+          if ! ./scripts/tool.sh --run-func-tests > "$RUNNER_TEMP/encryptpad-functional.log" 2>&1; then
+            tail -80 "$RUNNER_TEMP/encryptpad-functional.log"
+            tail -20 "$RUNNER_TEMP/encryptpad-functional.log" | sed 's/^/::error::/'
+            exit 1
+          fi
       - name: Build and test on Windows
         if: runner.os == 'Windows'
         shell: msys2 {0}
@@ -149,7 +157,7 @@ jobs:
           codesign --force --deep --sign - "$stage/EncryptPad.app"
           codesign --verify --deep --strict "$stage/EncryptPad.app"
           cp bin/release/encryptcli license.txt license_3rd_party.txt "$stage/"
-          "$stage/encryptcli" --version
+          "$stage/encryptcli" --help
           ln -s /Applications "$stage/Applications"
           hdiutil create -volname EncryptPad -srcfolder "$stage" -format UDZO "dist/$PACKAGE"
           hdiutil verify "dist/$PACKAGE"
@@ -171,7 +179,7 @@ jobs:
           if ($installer.ExitCode -ne 0) { throw "Installer failed ($($installer.ExitCode))" }
           $installDir = Join-Path $env:LOCALAPPDATA 'Programs/EncryptPad'
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          & "$installDir/app/encryptcli.exe" --version
+          & "$installDir/app/encryptcli.exe" --help
           if ($LASTEXITCODE -ne 0) { throw "Installed CLI failed ($LASTEXITCODE)" }
           $gui = Start-Process -FilePath "$installDir/app/encryptpad.exe" -PassThru
           if ($gui.WaitForExit(5000)) { throw "Installed GUI exited ($($gui.ExitCode))" }
