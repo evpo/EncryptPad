@@ -122,6 +122,8 @@ jobs:
           (cd src/test && ../../bin/release/encryptpad_test)
       - name: Run OpenPGP interoperability tests
         if: runner.os == 'Linux'
+        env:
+          ENCRYPTPAD_TEST_RANDOM_MIB: '1'
         run: |
           export GNUPGHOME
           GNUPGHOME=$(mktemp -d)
@@ -152,12 +154,14 @@ jobs:
           ditto bin/release/EncryptPad.app "$stage/EncryptPad.app"
           macdeployqt "$stage/EncryptPad.app" -always-overwrite
           cp images/crypt.icns "$stage/EncryptPad.app/Contents/Resources/"
-          /usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string crypt.icns' \
-            "$stage/EncryptPad.app/Contents/Info.plist"
+          plist="$stage/EncryptPad.app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleIconFile crypt.icns' "$plist" ||
+            /usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string crypt.icns' "$plist"
           codesign --force --deep --sign - "$stage/EncryptPad.app"
           codesign --verify --deep --strict "$stage/EncryptPad.app"
           cp bin/release/encryptcli license.txt license_3rd_party.txt "$stage/"
-          "$stage/encryptcli" --help
+          "$stage/encryptcli" --generate-key --plain-text-key "$RUNNER_TEMP/encryptpad-smoke.key"
+          test -s "$RUNNER_TEMP/encryptpad-smoke.key"
           ln -s /Applications "$stage/Applications"
           hdiutil create -volname EncryptPad -srcfolder "$stage" -format UDZO "dist/$PACKAGE"
           hdiutil verify "dist/$PACKAGE"
@@ -179,8 +183,12 @@ jobs:
           if ($installer.ExitCode -ne 0) { throw "Installer failed ($($installer.ExitCode))" }
           $installDir = Join-Path $env:LOCALAPPDATA 'Programs/EncryptPad'
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          & "$installDir/app/encryptcli.exe" --help
-          if ($LASTEXITCODE -ne 0) { throw "Installed CLI failed ($LASTEXITCODE)" }
+          $keyFile = Join-Path $env:RUNNER_TEMP 'encryptpad-smoke.key'
+          & "$installDir/app/encryptcli.exe" --generate-key --plain-text-key $keyFile
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $keyFile)) {
+            Write-Output "::error::Installed CLI failed ($LASTEXITCODE)"
+            exit 1
+          }
           $gui = Start-Process -FilePath "$installDir/app/encryptpad.exe" -PassThru
           if ($gui.WaitForExit(5000)) { throw "Installed GUI exited ($($gui.ExitCode))" }
           Stop-Process -InputObject $gui
