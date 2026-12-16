@@ -61,7 +61,7 @@ jobs:
             runner: windows-2022
             extension: exe
           - platform: macos-arm64
-            runner: macos-15
+            runner: macos-26
             extension: dmg
           - platform: macos-x64
             runner: macos-15-intel
